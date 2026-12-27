@@ -17,12 +17,20 @@ import {
 export class CatalogService {
   constructor(private readonly db: Database) {}
   async list(q: ProductQuery, admin = false) {
+    const minPrice = q.minPrice === undefined ? undefined : new Prisma.Decimal(q.minPrice);
+    const maxPrice = q.maxPrice === undefined ? undefined : new Prisma.Decimal(q.maxPrice);
+    if (minPrice && maxPrice && minPrice.gt(maxPrice))
+      fail(400, 'INVALID_PRICE_RANGE', 'Minimum price cannot exceed maximum price');
+
     const where: Prisma.ProductWhereInput = {
       ...(admin ? {} : { archivedAt: null }),
       ...(q.category ? { category: { slug: q.category } } : {}),
       ...(q.search ? { title: { contains: q.search, mode: 'insensitive' } } : {}),
       ...(q.preSale ? { isPreSale: q.preSale === 'true' } : {}),
       ...(q.discounted ? { discount: q.discounted === 'true' ? { gt: 0 } : 0 } : {}),
+      ...(minPrice !== undefined || maxPrice !== undefined
+        ? { payablePrice: { gte: minPrice, lte: maxPrice } }
+        : {}),
     };
     if (q.available === 'true')
       Object.assign(where, {

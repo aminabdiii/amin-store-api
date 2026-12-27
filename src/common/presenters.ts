@@ -29,7 +29,7 @@ export const productInclude = {
 } satisfies Prisma.ProductInclude;
 export type FullProduct = Prisma.ProductGetPayload<{ include: typeof productInclude }>;
 export function presentProduct(p: FullProduct) {
-  const { optionGroups, images, variants, ...rest } = p;
+  const { optionGroups, images, variants, payablePrice: _payablePrice, ...rest } = p;
   return {
     ...rest,
     price: p.price.toFixed(2),

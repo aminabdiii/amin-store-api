@@ -12,7 +12,7 @@ The frontend remains unchanged. Replace its Supabase service implementation in a
 | List/delete users                         | `GET /admin/users`, `PATCH /admin/users/:id` with `active: false`; administrator-only                                                                         |
 | Home newest/limited products              | `GET /products?sort=newest&limit=12`                                                                                                                          |
 | Discounted products                       | `GET /products?discounted=true&limit=12`                                                                                                                      |
-| Product/category list                     | `GET /products?category=<slug>&search=...&sort=...&available=true&preSale=true&discounted=true&page=1&limit=9`                                                |
+| Product/category list                     | `GET /products?category=<slug>&search=...&sort=...&available=true&preSale=true&discounted=true&minPrice=10.00&maxPrice=50.00&page=1&limit=9`                  |
 | Product detail/related/views              | `GET /products/:id`, `GET /products/:id/related`, `POST /products/:id/views`                                                                                  |
 | Product creation/update                   | `POST /admin/products`, `PATCH /admin/products/:id`; category and media references use IDs                                                                    |
 | Product images                            | `POST /media/images` then use returned IDs as `imageIds`                                                                                                      |

@@ -146,6 +146,64 @@ test('catalog normalizes variants, enforces money/option validation and zero ini
     .expect(200);
   assert.equal(detail.body.isAvailable, true);
 });
+test('catalog applies the inclusive payable price range before counting and paginating', async () => {
+  const slug = `prices-${run}`;
+  const category = await db.category.create({ data: { title: 'Price filter test', slug } });
+  const base = { categoryId: category.id, price: '44.96' };
+  const inStock = { create: { signature: '{}', stock: 1 } };
+  const regular = await db.product.create({
+    data: { ...base, title: 'Regular', variants: inStock },
+  });
+  const discounted = await db.product.create({
+    data: { ...base, title: 'Discounted', price: '49.95', discount: 10, variants: inStock },
+  });
+  await db.product.create({ data: { ...base, title: 'Out of stock' } });
+  await db.product.create({
+    data: { ...base, title: 'Archived', archivedAt: new Date(), variants: inStock },
+  });
+  const outside = await db.product.create({
+    data: { ...base, title: 'Below the range', price: '44.95', variants: inStock },
+  });
+
+  const query = {
+    category: slug,
+    minPrice: '44.96',
+    maxPrice: '44.96',
+    available: 'true',
+    sort: 'default',
+    limit: 1,
+  };
+  const route = () => request(app.getHttpServer()).get('/api/v1/products');
+  const first = await route().query(query).expect(200);
+  assert.deepEqual(first.body.meta, { page: 1, limit: 1, total: 2, totalPages: 2 });
+  assert.equal(first.body.data[0].id, discounted.id);
+  assert.equal(first.body.data[0].price, '49.95');
+  assert.equal('payablePrice' in first.body.data[0], false);
+  const second = await route()
+    .query({ ...query, page: 2 })
+    .expect(200);
+  assert.equal(second.body.data[0].id, regular.id);
+
+  const cheaper = await route()
+    .query({ category: slug, maxPrice: '44.95', available: 'true' })
+    .expect(200);
+  assert.deepEqual(
+    cheaper.body.data.map(({ id }: { id: number }) => id),
+    [outside.id],
+  );
+  const moreExpensive = await route().query({ category: slug, minPrice: '44.97' }).expect(200);
+  assert.equal(moreExpensive.body.meta.total, 0);
+
+  const invalid = await route().query({ minPrice: '50', maxPrice: '49.99' }).expect(400);
+  assert.equal(invalid.body.code, 'INVALID_PRICE_RANGE');
+  await route().query({ minPrice: '-0.01' }).expect(400);
+  await route().query({ maxPrice: '0.001' }).expect(400);
+
+  await db.product.update({ where: { id: discounted.id }, data: { discount: 0 } });
+  const updated = await route().query(query).expect(200);
+  assert.equal(updated.body.meta.total, 1);
+  assert.equal(updated.body.data[0].id, regular.id);
+});
 test('checkout ignores no client money and is atomic and idempotent', async () => {
   await request(app.getHttpServer())
     .post('/api/v1/orders')
