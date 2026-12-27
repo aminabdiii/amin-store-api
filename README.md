@@ -23,7 +23,13 @@ pnpm db:deploy
 pnpm dev
 ```
 
-The API binds to `127.0.0.1:3001`. PostgreSQL is exposed on `127.0.0.1:5433` with a named persistent volume. Uploaded/imported images persist under `MEDIA_DIR` (default `./media`); preserve this folder alongside database backups. Store only public assets in this directory. The storefront can embed public WebP, PNG, JPG, GIF and AVIF files from `/media/` across origins. Keep `MEDIA_PUBLIC_URL` reachable from browsers and preserve the image response headers at the CDN. No deployment is configured.
+The API binds to `127.0.0.1:3001`. PostgreSQL is exposed on `127.0.0.1:5433` with a named persistent volume. Local images persist under `MEDIA_DIR` (default `./media`). Back up this folder alongside the database. Only public images belong here. The storefront can embed supported images across origins.
+
+### Persistent images on Vercel
+
+Connect a **public Vercel Blob** store to the API. The integration supplies `BLOB_STORE_ID` and Vercel OIDC authenticates server uploads. Keep write credentials out of browser configuration. When a store is configured, its public CDN origin replaces `MEDIA_PUBLIC_URL` and the local static route is disabled. Local development without a store continues to use the file system. A Vercel instance without a store rejects uploads with `503 MEDIA_UNAVAILABLE` to avoid losing files after a restart.
+
+Before switching an existing catalog, copy the public images to the store root under their exact `Media.filename` values without random suffixes or overwriting. Verify the bytes and public URLs before the switch. Product and article references keep their existing IDs. Check any absolute URLs embedded in older rich text independently. Keep a backup of the originals. If an upload succeeds but the database write fails, the API attempts to remove that new object and logs cleanup failures. Monitor storage and transfer quotas separately.
 
 - Swagger: <http://localhost:3001/docs>
 - OpenAPI JSON: <http://localhost:3001/docs/openapi.json>

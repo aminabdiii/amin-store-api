@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
+import { del, put } from '@vercel/blob';
 import { randomUUID } from 'node:crypto';
 import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -37,11 +38,8 @@ export class MediaService {
     }
     if (buffer.length > 10 * 1024 * 1024)
       fail(400, 'INVALID_FILE', 'Processed image exceeds size limit');
-    const config = configuration();
     const filename = randomUUID() + '.webp';
-    const path = join(config.mediaDir, filename);
-    await mkdir(config.mediaDir, { recursive: true, mode: 0o700 });
-    await writeFile(path, buffer, { flag: 'wx', mode: 0o600 });
+    const discard = await this.saveImage(filename, buffer);
     try {
       const media = await this.db.transaction(async (tx) => {
         const item = await tx.media.create({
@@ -57,8 +55,36 @@ export class MediaService {
         size: media.size,
       };
     } catch (error) {
-      await unlink(path).catch(() => undefined);
+      await discard().catch(() =>
+        Logger.error('Failed to remove an unreferenced image: ' + filename, MediaService.name),
+      );
       throw error;
     }
+  }
+
+  private async saveImage(filename: string, buffer: Buffer) {
+    const { blobStoreId, mediaDir } = configuration();
+    if (blobStoreId) {
+      const blob = await put(filename, buffer, {
+        storeId: blobStoreId,
+        access: 'public',
+        addRandomSuffix: false,
+        allowOverwrite: false,
+        contentType: 'image/webp',
+        cacheControlMaxAge: 31536000,
+        abortSignal: AbortSignal.timeout(6000),
+      }).catch(() =>
+        fail(503, 'MEDIA_UNAVAILABLE', 'Image storage is unavailable. Try again later.'),
+      );
+      return () => del(blob.url, { storeId: blobStoreId, abortSignal: AbortSignal.timeout(5000) });
+    }
+
+    // Serverless scratch space cannot retain uploads across deployments.
+    if (process.env.VERCEL === '1')
+      fail(503, 'MEDIA_UNAVAILABLE', 'Image storage is not configured.');
+    const path = join(mediaDir, filename);
+    await mkdir(mediaDir, { recursive: true, mode: 0o700 });
+    await writeFile(path, buffer, { flag: 'wx', mode: 0o600 });
+    return () => unlink(path);
   }
 }
