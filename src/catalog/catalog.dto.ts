@@ -17,6 +17,9 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { PageQuery } from '../common/http';
+
+const moneyPattern = /^(0|[1-9]\d{0,17})(\.\d{1,2})?$/;
+
 export class OptionDto {
   @ApiProperty({ example: 'color' })
   @IsString()
@@ -48,7 +51,7 @@ export class CreateProductDto {
   categoryId!: number;
   @ApiProperty({ example: '19.99', type: String })
   @IsString()
-  @Matches(/^(0|[1-9]\d{0,17})(\.\d{1,2})?$/)
+  @Matches(moneyPattern)
   price!: string;
   @ApiPropertyOptional({ default: 0 })
   @ValidateIf((_o, value: unknown) => value !== undefined)
@@ -150,6 +153,24 @@ export class ProductQuery extends PageQuery {
   @ValidateIf((_o, value: unknown) => value !== undefined)
   @IsIn(['true', 'false'])
   discounted?: string;
+  @ApiPropertyOptional({
+    type: String,
+    example: '10.00',
+    description: 'Inclusive minimum payable price in USD',
+  })
+  @ValidateIf((_o, value: unknown) => value !== undefined)
+  @IsString()
+  @Matches(moneyPattern)
+  minPrice?: string;
+  @ApiPropertyOptional({
+    type: String,
+    example: '50.00',
+    description: 'Inclusive maximum payable price in USD',
+  })
+  @ValidateIf((_o, value: unknown) => value !== undefined)
+  @IsString()
+  @Matches(moneyPattern)
+  maxPrice?: string;
 }
 export class InventoryDto {
   @ApiProperty({ description: 'Signed adjustment to stock; cannot result in negative stock' })

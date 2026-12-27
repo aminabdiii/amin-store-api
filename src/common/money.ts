@@ -1,8 +1,12 @@
 import { Prisma } from '@prisma/client';
+
+// Keep all 20 price digits when multiplying by a percentage before rounding to cents.
+const PriceDecimal = Prisma.Decimal.clone({ precision: 22 });
+
 export function netPrice(price: Prisma.Decimal.Value, discount: number): Prisma.Decimal {
   if (!Number.isInteger(discount) || discount < 0 || discount > 99)
     throw new RangeError('Invalid discount');
-  const value = new Prisma.Decimal(price);
+  const value = new PriceDecimal(price);
   if (!value.isFinite() || value.isNegative()) throw new RangeError('Invalid price');
   return value
     .mul(100 - discount)

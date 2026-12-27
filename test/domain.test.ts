@@ -4,6 +4,7 @@ import { netPrice, lineTotal } from '../src/common/money';
 import { combinations, signature } from '../src/common/variants';
 test('discounts round each unit half-up and multiply with decimal precision', () => {
   assert.equal(netPrice('999999999999999999.99', 15).toFixed(2), '849999999999999999.99');
+  assert.equal(netPrice('100000000000000000.51', 1).toFixed(2), '99000000000000000.50');
   assert.equal(netPrice('0.05', 10).toFixed(2), '0.05');
   assert.equal(lineTotal('19.99', 15, 3).toFixed(2), '50.97');
   assert.equal(lineTotal('0.10', 0, 3).toFixed(2), '0.30');
