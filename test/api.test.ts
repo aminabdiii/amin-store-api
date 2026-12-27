@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import request from 'supertest';
 import { INestApplication } from '@nestjs/common';
+import * as blob from '@vercel/blob';
+import { MediaService } from '../src/media/media.service';
 import { createApp } from '../src/bootstrap';
 import { Database } from '../src/common/database.service';
 import { hashSync } from 'bcryptjs';
@@ -34,6 +36,9 @@ before(async () => {
   await mkdir('work/api-test-media', { recursive: true });
   testMediaDir = await mkdtemp('work/api-test-media/run-');
   process.env.MEDIA_DIR = testMediaDir;
+  // Never send integration test images to a linked production store.
+  delete process.env.BLOB_STORE_ID;
+  delete process.env.VERCEL;
   app = await createApp();
   await app.init();
   if (app.getHttpAdapter().getType() === 'fastify')
@@ -470,6 +475,66 @@ test('valid avatar uploads become immutable local WebP and cannot change another
   assert.equal(media.headers['x-content-type-options'], 'nosniff');
   assert.equal(media.body.subarray(0, 4).toString(), 'RIFF');
 });
+test('Blob uploads keep one immutable URL and remove only a failed database write', async (t) => {
+  const storage = app.get(MediaService);
+  const buffer = await sharp({
+    create: { width: 3, height: 2, channels: 3, background: '#ff00ff' },
+  })
+    .png()
+    .toBuffer();
+  const file = { buffer, size: buffer.length, mimetype: 'image/png' };
+  const root = 'https://catalogtest.public.blob.vercel-storage.com/';
+  process.env.BLOB_STORE_ID = 'store_CatalogTest';
+  t.after(() => {
+    delete process.env.BLOB_STORE_ID;
+  });
+  const put = t.mock.method(blob, 'put', async (name: string) => ({ url: root + name }));
+  const del = t.mock.method(blob, 'del', async () => {});
+  const image = await storage.upload(file, buyerId);
+  const [filename, body, options] = put.mock.calls[0].arguments;
+  assert.match(filename, /^[a-f0-9-]{36}\.webp$/);
+  assert.equal(image.url, root + filename);
+  assert.ok(Buffer.isBuffer(body));
+  assert.ok(options);
+  assert.equal((await sharp(body).metadata()).format, 'webp');
+  assert.equal(options.access, 'public');
+  assert.equal(options.allowOverwrite, false);
+  assert.equal(options.addRandomSuffix, false);
+  assert.equal(options.storeId, process.env.BLOB_STORE_ID);
+  assert.equal((await db.media.findUniqueOrThrow({ where: { id: image.id } })).filename, filename);
+  assert.equal(del.mock.callCount(), 0);
+
+  await assert.rejects(storage.upload(file, randomUUID(), true));
+  assert.equal(del.mock.callCount(), 1);
+  assert.equal(del.mock.calls[0].arguments[0], root + put.mock.calls[1].arguments[0]);
+  assert.notEqual(del.mock.calls[0].arguments[0], image.url);
+
+  const before = await db.media.count();
+  put.mock.mockImplementation(async () => {
+    throw new Error('provider offline');
+  });
+  await assert.rejects(storage.upload(file, buyerId), { status: 503 });
+  assert.equal(await db.media.count(), before);
+  assert.equal(del.mock.callCount(), 1);
+});
+test('a disconnected Vercel deployment cannot report a successful temporary upload', async (t) => {
+  const previous = process.env.VERCEL;
+  process.env.VERCEL = '1';
+  t.after(() => {
+    if (previous === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = previous;
+  });
+  const buffer = await sharp({ create: { width: 1, height: 1, channels: 3, background: '#000' } })
+    .png()
+    .toBuffer();
+  const before = await db.media.count();
+  await assert.rejects(
+    app.get(MediaService).upload({ buffer, size: buffer.length, mimetype: 'image/png' }, buyerId),
+    { status: 503 },
+  );
+  assert.equal(await db.media.count(), before);
+});
+
 test('the last active administrator cannot be disabled or demoted', async () => {
   const current = await request(app.getHttpServer())
     .get('/api/v1/users/me')

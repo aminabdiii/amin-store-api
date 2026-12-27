@@ -84,23 +84,25 @@ export async function createApp(): Promise<NestFastifyApplication> {
     allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
     exposedHeaders: ['X-Request-ID'],
   });
-  await mkdir(config.mediaDir, { recursive: true, mode: 0o700 });
-  const staticOptions: FastifyStaticOptions = {
-    root: config.mediaDir,
-    prefix: '/media/',
-    dotfiles: 'deny',
-    index: false,
-    immutable: true,
-    maxAge: '1y',
-    setHeaders: (reply, path) => {
-      reply.header('X-Content-Type-Options', 'nosniff');
-      // Public catalog and editorial images can be embedded by a separately hosted storefront.
-      if (/\.(webp|png|jpg|gif|avif)$/i.test(path)) {
-        reply.header('Cross-Origin-Resource-Policy', 'cross-origin');
-      }
-    },
-  };
-  await app.register(fastifyStatic, staticOptions);
+  if (!config.blobStoreId) {
+    await mkdir(config.mediaDir, { recursive: true, mode: 0o700 });
+    const staticOptions: FastifyStaticOptions = {
+      root: config.mediaDir,
+      prefix: '/media/',
+      dotfiles: 'deny',
+      index: false,
+      immutable: true,
+      maxAge: '1y',
+      setHeaders: (reply, path) => {
+        reply.header('X-Content-Type-Options', 'nosniff');
+        // Public catalog and editorial images can be embedded by a separately hosted storefront.
+        if (/\.(webp|png|jpg|gif|avif)$/i.test(path)) {
+          reply.header('Cross-Origin-Resource-Policy', 'cross-origin');
+        }
+      },
+    };
+    await app.register(fastifyStatic, staticOptions);
+  }
   app.setGlobalPrefix('api/v1');
   app.useGlobalPipes(
     new ValidationPipe({
