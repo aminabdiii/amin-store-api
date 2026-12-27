@@ -23,7 +23,7 @@ pnpm db:deploy
 pnpm dev
 ```
 
-The API binds to `127.0.0.1:3001`. PostgreSQL is exposed on `127.0.0.1:5433` with a named persistent volume. Uploaded/imported images persist under `MEDIA_DIR` (default `./media`); preserve this folder alongside database backups. No deployment is configured.
+The API binds to `127.0.0.1:3001`. PostgreSQL is exposed on `127.0.0.1:5433` with a named persistent volume. Uploaded/imported images persist under `MEDIA_DIR` (default `./media`); preserve this folder alongside database backups. Store only public assets in this directory. The storefront can embed public WebP, PNG, JPG, GIF and AVIF files from `/media/` across origins. Keep `MEDIA_PUBLIC_URL` reachable from browsers and preserve the image response headers at the CDN. No deployment is configured.
 
 - Swagger: <http://localhost:3001/docs>
 - OpenAPI JSON: <http://localhost:3001/docs/openapi.json>

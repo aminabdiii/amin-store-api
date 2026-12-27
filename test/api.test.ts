@@ -464,6 +464,8 @@ test('valid avatar uploads become immutable local WebP and cannot change another
   const media = await request(app.getHttpServer())
     .get(new URL(uploaded.body.url).pathname)
     .expect(200);
+  assert.equal(me.headers['cross-origin-resource-policy'], 'same-origin');
+  assert.equal(media.headers['cross-origin-resource-policy'], 'cross-origin');
   assert.equal(media.headers['content-type'], 'image/webp');
   assert.equal(media.headers['x-content-type-options'], 'nosniff');
   assert.equal(media.body.subarray(0, 4).toString(), 'RIFF');
