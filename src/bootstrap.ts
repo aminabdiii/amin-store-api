@@ -92,8 +92,12 @@ export async function createApp(): Promise<NestFastifyApplication> {
     index: false,
     immutable: true,
     maxAge: '1y',
-    setHeaders: (reply) => {
+    setHeaders: (reply, path) => {
       reply.header('X-Content-Type-Options', 'nosniff');
+      // Public catalog and editorial images can be embedded by a separately hosted storefront.
+      if (/\.(webp|png|jpg|gif|avif)$/i.test(path)) {
+        reply.header('Cross-Origin-Resource-Policy', 'cross-origin');
+      }
     },
   };
   await app.register(fastifyStatic, staticOptions);
