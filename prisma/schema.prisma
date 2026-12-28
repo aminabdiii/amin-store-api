@@ -188,6 +188,16 @@ model Cart {
   user               User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   requiresResolution Boolean    @default(false)
   items              CartItem[]
+  merges             CartMerge[]
+}
+
+model CartMerge {
+  id       String  @id @db.Uuid
+  cartId   Int
+  cart     Cart    @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  adjusted Boolean
+
+  @@index([cartId])
 }
 
 model CartItem {

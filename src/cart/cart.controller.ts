@@ -1,9 +1,9 @@
 import { EntityIdPipe } from '../common/http';
 import { Body, Controller, Delete, Get, Param, Patch, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { CurrentUser, Principal } from '../auth/auth.guard';
+import { CurrentUser, Principal, Public } from '../auth/auth.guard';
 import { CartService } from './cart.service';
-import { CartItemDto, QuantityDto } from './cart.dto';
+import { CartItemDto, QuantityDto, GuestCartDto, MergeCartDto } from './cart.dto';
 @ApiTags('Cart')
 @ApiBearerAuth()
 @Controller('cart')
@@ -12,6 +12,15 @@ export class CartController {
   @Get()
   get(@CurrentUser() u: Principal) {
     return this.service.get(u.id);
+  }
+  @Public()
+  @Post('preview')
+  preview(@Body() dto: GuestCartDto) {
+    return this.service.preview(dto.items);
+  }
+  @Post('merge')
+  merge(@CurrentUser() u: Principal, @Body() dto: MergeCartDto) {
+    return this.service.merge(u.id, dto);
   }
   @Post('items')
   add(@CurrentUser() u: Principal, @Body() dto: CartItemDto) {

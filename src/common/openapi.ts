@@ -121,6 +121,8 @@ export function documentResponses(document: OpenAPIObject): void {
         total: money,
         currency: { type: 'string', enum: ['USD'] },
         requiresResolution: { type: 'boolean' },
+        adjusted: { type: 'boolean' },
+        merged: { type: 'boolean' },
       },
       ['cartItems', 'total', 'currency', 'requiresResolution'],
     ),
@@ -205,8 +207,10 @@ export function documentResponses(document: OpenAPIObject): void {
       } else if (route.startsWith('/auth/')) name = 'Success';
       else if (route === '/users/me' || /^\/admin\/users\//.test(route)) name = 'StoreUser';
       else if (route === '/admin/users') name = 'UserPage';
-      else if (route.startsWith('/cart')) name = 'StoreCart';
-      else if (/^\/(admin\/)?orders/.test(route))
+      else if (route.startsWith('/cart')) {
+        name = 'StoreCart';
+        if (route === '/cart/preview') operation.security = [];
+      } else if (/^\/(admin\/)?orders/.test(route))
         name = method === 'get' && /\/orders$/.test(route) ? 'OrderPage' : 'StoreOrder';
       else if (route.endsWith('/reviews')) name = method === 'get' ? 'ReviewPage' : 'StoreReview';
       else if (route.startsWith('/admin/reviews/')) name = 'StoreReview';

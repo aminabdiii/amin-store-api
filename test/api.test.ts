@@ -749,3 +749,59 @@ test('Fastify auth rate limiting returns the canonical error without blocking ot
     .expect(204);
   await request(app.getHttpServer()).get('/api/v1/health').expect(200);
 });
+
+test('guest cart rejects client prices and merges once with stock limits', async () => {
+  const api = request(app.getHttpServer());
+  await api.delete('/api/v1/cart').set(auth(buyer)).expect(200);
+  const { categoryId } = await db.product.findUniqueOrThrow({ where: { id: productId } });
+  const product = await db.product.create({
+    data: {
+      title: 'Guest item',
+      categoryId,
+      price: '5.00',
+      discount: 10,
+      variants: { create: { signature: '{}', stock: 4 } },
+    },
+    include: { variants: true },
+  });
+  const item = { variantId: product.variants[0].id, quantity: 1 };
+  const items = [item];
+  const mergeId = randomUUID();
+  const merge = (id: string) =>
+    api.post('/api/v1/cart/merge').set(auth(buyer)).send({ items, mergeId: id }).expect(201);
+  for (const invalid of [
+    [{ ...item, price: 0 }],
+    [null],
+    [item, item],
+    [],
+    [{ ...item, quantity: 10001 }],
+  ]) {
+    await api.post('/api/v1/cart/preview').send({ items: invalid }).expect(400);
+    await api
+      .post('/api/v1/cart/merge')
+      .set(auth(buyer))
+      .send({ items: invalid, mergeId })
+      .expect(400);
+  }
+  await api.post('/api/v1/cart/merge').send({ items, mergeId }).expect(401);
+  const preview = await api.post('/api/v1/cart/preview').send({ items }).expect(201);
+  assert.equal(preview.body.total, '4.50');
+  await api
+    .post('/api/v1/cart/items')
+    .set(auth(buyer))
+    .send({ ...item, quantity: 2 })
+    .expect(201);
+  await Promise.all([merge(mergeId), merge(mergeId)]);
+  const replay = await merge(mergeId);
+  assert.equal(replay.body.total, '13.50');
+  assert.equal(replay.body.merged, true);
+  const limited = await api
+    .post('/api/v1/cart/merge')
+    .set(auth(buyer))
+    .send({ items: [{ ...item, quantity: 2 }], mergeId: randomUUID() })
+    .expect(201);
+  assert.equal(limited.body.cartItems[0].quantity, 4);
+  assert.equal(limited.body.adjusted, true);
+  await api.delete('/api/v1/cart').set(auth(buyer)).expect(200);
+  assert.deepEqual((await merge(mergeId)).body.cartItems, []);
+});

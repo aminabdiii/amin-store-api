@@ -4,7 +4,7 @@ import { Database } from '../common/database.service';
 import { fail } from '../common/http';
 import { mediaUrl } from '../common/presenters';
 import { lineTotal, netPrice } from '../common/money';
-import { CartItemDto } from './cart.dto';
+import { CartItemDto, MergeCartDto } from './cart.dto';
 export async function lockCart(tx: Prisma.TransactionClient, userId: string) {
   const cart = await tx.cart.upsert({ where: { userId }, create: { userId }, update: {} });
   await tx.$queryRaw`SELECT id FROM "Cart" WHERE id=${cart.id} FOR UPDATE`;
@@ -32,8 +32,16 @@ export class CartService {
   constructor(private readonly db: Database) {}
   async get(userId: string) {
     const cart = await this.db.cart.findUnique({ where: { userId }, include: cartInclude });
-    if (!cart) return { cartItems: [], total: '0.00', currency: 'USD', requiresResolution: false };
-    const cartItems = cart.items.map((item) => {
+    return this.present(cart?.items ?? [], cart?.requiresResolution ?? false);
+  }
+  private present(
+    items: Pick<
+      Prisma.CartGetPayload<{ include: typeof cartInclude }>['items'][number],
+      'id' | 'quantity' | 'variantId' | 'variant'
+    >[],
+    requiresResolution: boolean,
+  ) {
+    const cartItems = items.map((item) => {
       const { product } = item.variant;
       return {
         id: item.id,
@@ -59,9 +67,66 @@ export class CartService {
       cartItems,
       total: total.toFixed(2),
       currency: 'USD',
-      requiresResolution: cart.requiresResolution,
+      requiresResolution,
     };
   }
+  async preview(items: CartItemDto[]) {
+    const variants = await this.db.productVariant.findMany({
+      where: { id: { in: items.map((item) => item.variantId) }, product: { archivedAt: null } },
+      include: cartInclude.items.include.variant.include,
+    });
+    const rows = variants.map((variant) => ({
+      id: variant.id,
+      variantId: variant.id,
+      variant,
+      quantity: items.find((item) => item.variantId === variant.id)!.quantity,
+    }));
+    return { ...this.present(rows, false), adjusted: rows.length !== items.length };
+  }
+
+  async merge(userId: string, { items, mergeId }: MergeCartDto) {
+    const adjusted = await this.db.transaction(async (tx) => {
+      const cart = await lockCart(tx, userId);
+      const receipt = await tx.cartMerge.findUnique({ where: { id: mergeId } });
+      if (receipt) {
+        if (receipt.cartId !== cart.id) fail(409, 'CART_ALREADY_MERGED', 'Cart already merged');
+        return receipt.adjusted;
+      }
+      if (cart.requiresResolution) return null;
+      const current = await tx.cartItem.findMany({ where: { cartId: cart.id } });
+      const quantities = new Map(current.map((row) => [row.variantId, row.quantity]));
+      const variants = await tx.productVariant.findMany({
+        where: {
+          id: { in: items.map((item) => item.variantId) },
+          product: { archivedAt: null, saleEnabled: true },
+        },
+        select: { id: true, stock: true },
+      });
+      const stocks = new Map(variants.map((v) => [v.id, v.stock]));
+      let changed = false;
+      for (const { variantId, quantity } of items) {
+        const previous = quantities.get(variantId) ?? 0;
+        const desired = previous + quantity;
+        const allowed = Math.min(desired, stocks.get(variantId) ?? 0, 10000);
+        if (!previous && quantities.size >= 100) {
+          changed = true;
+          continue;
+        }
+        if (allowed < desired) changed = true;
+        if (allowed <= previous) continue;
+        await tx.cartItem.upsert({
+          where: { cartId_variantId: { cartId: cart.id, variantId } },
+          create: { cartId: cart.id, variantId, quantity: allowed },
+          update: { quantity: allowed },
+        });
+        quantities.set(variantId, allowed);
+      }
+      await tx.cartMerge.create({ data: { id: mergeId, cartId: cart.id, adjusted: changed } });
+      return changed;
+    });
+    return { ...(await this.get(userId)), adjusted: adjusted ?? false, merged: adjusted !== null };
+  }
+
   async add(userId: string, dto: CartItemDto) {
     return this.change(userId, dto.variantId, dto.quantity, true);
   }

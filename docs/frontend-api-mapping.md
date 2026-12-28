@@ -31,6 +31,8 @@ Product sorting values: `default`, `newest`, `cheapest`, `most-expensive`, `rate
 
 Product responses expose `price`, `discount`, `rating`, `views`, `shippingLeadDays`, `isPreSale`, `saleEnabled`, computed `isAvailable`, `category`, `images`, `options` and `variants`. Each variant has an `id`, `stock` and canonical option map, such as `{ "color": "red", "size": "S" }`. Select a variant in the client and submit its ID, instead of copying product objects into the cart.
 
+Guest carts use public `POST /cart/preview` with `{ items: [{ variantId, quantity }] }` for current catalog data. Authenticated `POST /cart/merge` also requires a stable UUID v4 `mergeId`. Retry with the same ID until `merged` is true. Merge adds to existing quantities up to stock and cart limits without reducing existing quantities. Check `adjusted` for omitted or limited items. Resolve a migrated cart before retrying a deferred merge.
+
 Cart responses expose `cartItems`, authoritative `total`, `currency` and `requiresResolution`. Clear and rebuild a migrated cart marked `requiresResolution`; it contains ambiguous legacy selections and cannot be checked out. Quantities must be positive integers, never `count`. Monetary strings must not be converted to binary floating-point for authoritative calculations.
 
 Order responses contain `items` with immutable `unitPrice`, `netUnitPrice`, `quantity`, `discount`, selected `options`, title and image snapshot. Legacy records can have `productId`/`variantId` null because their original products no longer exist.
