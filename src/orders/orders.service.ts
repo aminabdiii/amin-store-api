@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { OrderStatus, Prisma } from '@prisma/client';
 import { Database } from '../common/database.service';
-import { fail, PageQuery, pageResult, skip } from '../common/http';
+import { dateRange, dateSort, isUserId, numericId } from '../common/admin-list';
+import { OrderQuery } from './orders.dto';
+import { fail, pageResult, skip } from '../common/http';
 import { lockCart, cartInclude } from '../cart/cart.service';
 import { lineTotal, netPrice } from '../common/money';
 import { mediaUrl, orderInclude, presentOrder } from '../common/presenters';
@@ -93,13 +95,31 @@ export class OrdersService {
       return presentOrder(order);
     });
   }
-  async list(q: PageQuery, userId?: string) {
-    const where = userId ? { userId } : {};
+  async list(q: OrderQuery, userId?: string) {
+    const min = q.minTotal === undefined ? undefined : new Prisma.Decimal(q.minTotal);
+    const max = q.maxTotal === undefined ? undefined : new Prisma.Decimal(q.maxTotal);
+    if (min && max && min.gt(max))
+      fail(400, 'INVALID_TOTAL_RANGE', 'Minimum cannot exceed maximum');
+    const where: Prisma.OrderWhereInput = {
+      userId,
+      status: q.status,
+      legacy: q.paymentStatus === undefined ? undefined : q.paymentStatus === 'LEGACY_UNKNOWN',
+      createdAt: dateRange(q),
+      total: { gte: min, lte: max },
+    };
+    const search = q.search?.trim();
+    if (search) {
+      if (isUserId(search)) where.AND = { userId: search };
+      else where.id = numericId(search) ?? -1;
+    }
+    const sort: Prisma.OrderOrderByWithRelationInput = q.sort?.startsWith('total-')
+      ? { total: q.sort === 'total-asc' ? 'asc' : 'desc' }
+      : dateSort(q.sort);
     const [rows, total] = await this.db.$transaction([
       this.db.order.findMany({
         where,
         include: orderInclude,
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        orderBy: [sort, { id: 'desc' }],
         skip: skip(q),
         take: q.limit,
       }),

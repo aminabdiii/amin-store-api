@@ -16,9 +16,10 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { MovementType } from '@prisma/client';
+import { AdminListQuery } from '../common/admin-list';
 import { PageQuery } from '../common/http';
-
-const moneyPattern = /^(0|[1-9]\d{0,17})(\.\d{1,2})?$/;
+import { moneyPattern } from '../common/money';
 
 export class OptionDto {
   @ApiProperty({ example: 'color' })
@@ -97,6 +98,18 @@ export class CategoryDto {
   @Length(1, 200)
   @Matches(/\S/)
   title!: string;
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    minLength: 1,
+    maxLength: 200,
+    description: 'Optional Persian title. Send null to clear the translation.',
+  })
+  @ValidateIf((_o, value: unknown) => value !== undefined && value !== null)
+  @IsString()
+  @Length(1, 200)
+  @Matches(/\S/)
+  titleFa?: string | null;
   @ApiProperty()
   @IsString()
   @Length(1, 200)
@@ -182,4 +195,45 @@ export class InventoryDto {
   @IsString()
   @Length(3, 500)
   reason!: string;
+}
+
+export class AdminProductQuery extends ProductQuery {
+  @ApiPropertyOptional({
+    enum: ['true', 'false'],
+    description: 'Positive stock on any variant, regardless of sale or archive status',
+  })
+  @ValidateIf((_o, value: unknown) => value !== undefined)
+  @IsIn(['true', 'false'])
+  inStock?: string;
+
+  @ApiPropertyOptional({ enum: ['true', 'false'] })
+  @ValidateIf((_o, value: unknown) => value !== undefined)
+  @IsIn(['true', 'false'])
+  saleEnabled?: string;
+
+  @ApiPropertyOptional({ enum: ['true', 'false'] })
+  @ValidateIf((_o, value: unknown) => value !== undefined)
+  @IsIn(['true', 'false'])
+  archived?: string;
+}
+
+const movementSorts = ['newest', 'oldest', 'delta-asc', 'delta-desc'];
+export class InventoryQuery extends AdminListQuery {
+  @ApiPropertyOptional({ enum: MovementType })
+  @ValidateIf((_o, value: unknown) => value !== undefined)
+  @IsIn(Object.values(MovementType))
+  type?: MovementType;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 2147483647 })
+  @ValidateIf((_o, value: unknown) => value !== undefined)
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(2147483647)
+  variantId?: number;
+
+  @ApiPropertyOptional({ enum: movementSorts })
+  @ValidateIf((_o, value: unknown) => value !== undefined)
+  @IsIn(movementSorts)
+  sort?: string;
 }

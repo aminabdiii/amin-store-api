@@ -1,9 +1,8 @@
 import { EntityIdPipe } from '../common/http';
-import { Body, Controller, Get, Param, Patch, Query } from '@nestjs/common';
+import { Body, Controller, HttpCode, Post, Get, Param, Patch, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Admin, CurrentUser, Principal } from '../auth/auth.guard';
-import { PageQuery } from '../common/http';
-import { StatusDto } from './orders.dto';
+import { StatusDto, OrderQuery } from './orders.dto';
 import { OrdersService } from './orders.service';
 @ApiTags('Administration · Orders')
 @ApiBearerAuth()
@@ -12,7 +11,12 @@ import { OrdersService } from './orders.service';
 export class AdminOrdersController {
   constructor(private readonly service: OrdersService) {}
   @Get()
-  list(@Query() q: PageQuery) {
+  list(@Query() q: OrderQuery) {
+    return this.service.list(q);
+  }
+  @Post('search')
+  @HttpCode(200)
+  search(@Body() q: OrderQuery) {
     return this.service.list(q);
   }
   @Get(':id')

@@ -134,6 +134,7 @@ test('catalog normalizes variants, enforces money/option validation and zero ini
   productId = product.body.id;
   variantId = product.body.variants[0].id;
   assert.equal(product.body.price, '19.99');
+  assert.equal(product.body.category.titleFa, null);
   assert.equal(product.body.variants.length, 2);
   assert.equal(product.body.isAvailable, false);
   await request(app.getHttpServer())
@@ -151,6 +152,61 @@ test('catalog normalizes variants, enforces money/option validation and zero ini
     .expect(200);
   assert.equal(detail.body.isAvailable, true);
 });
+test('category translations are searchable, optional and stable across product reads', async () => {
+  const api = request(app.getHttpServer());
+  const path = '/api/v1/admin/categories';
+  const slug = 'accessories-' + run;
+  const title = 'Accessories ' + run;
+  const titleFa = 'لوازم جانبی ' + run;
+  const first = await api.post(path).set(auth(admin)).send({ title, titleFa, slug }).expect(201);
+  const id = first.body.id;
+  assert.equal(first.body.titleFa, titleFa);
+  const patch = () => api.patch(path + '/' + id).set(auth(admin));
+  await api
+    .patch(path + '/' + id)
+    .set(auth(buyer))
+    .send({ titleFa: null })
+    .expect(403);
+  for (const invalid of ['', '   ', true, 'آ'.repeat(201)]) {
+    await patch().send({ titleFa: invalid }).expect(400);
+  }
+  await patch().send({ title: null }).expect(400);
+  const updated = await patch()
+    .send({ title: title + ' updated' })
+    .expect(200);
+  assert.equal(updated.body.titleFa, titleFa);
+  for (const adminView of [false, true]) {
+    const list = () => (adminView ? api.get(path).set(auth(admin)) : api.get('/api/v1/categories'));
+    for (const search of [titleFa, title.toLowerCase()]) {
+      const match = await list().query({ search, limit: 1 }).expect(200);
+      assert.equal(match.body.meta.total, 1);
+      assert.equal(match.body.data[0].id, id);
+      assert.equal(match.body.data[0].titleFa, titleFa);
+    }
+  }
+  const created = await api
+    .post('/api/v1/admin/products')
+    .set(auth(admin))
+    .send({ title: 'Test', price: '1.00', categoryId: id })
+    .expect(201);
+  assert.equal(created.body.category.titleFa, titleFa);
+  const translation = 'وسایل جانبی ' + run;
+  const revised = await patch().send({ titleFa: translation }).expect(200);
+  assert.equal(revised.body.slug, slug);
+  assert.equal(revised.body.title, title + ' updated');
+  const list = await api.get('/api/v1/products').query({ category: slug }).expect(200);
+  assert.equal(list.body.data[0].category.titleFa, translation);
+  const item = '/api/v1/products/' + created.body.id;
+  assert.equal((await api.get(item).expect(200)).body.category.titleFa, translation);
+  const cleared = await patch().send({ titleFa: null }).expect(200);
+  assert.equal(cleared.body.titleFa, null);
+  const after = await api.get(item).expect(200);
+  assert.equal(after.body.category.titleFa, null);
+  assert.equal(after.body.category.slug, slug);
+  const missing = await api.get(path).set(auth(admin)).query({ search: translation }).expect(200);
+  assert.equal(missing.body.meta.total, 0);
+});
+
 test('catalog applies the inclusive payable price range before counting and paginating', async () => {
   const slug = `prices-${run}`;
   const category = await db.category.create({ data: { title: 'Price filter test', slug } });
@@ -474,6 +530,18 @@ test('valid avatar uploads become immutable local WebP and cannot change another
   assert.equal(media.headers['content-type'], 'image/webp');
   assert.equal(media.headers['x-content-type-options'], 'nosniff');
   assert.equal(media.body.subarray(0, 4).toString(), 'RIFF');
+  const api = request(app.getHttpServer());
+  const remove = () => api.delete('/api/v1/users/me/avatar');
+  await remove().expect(401);
+  await remove().set(auth(other)).expect(200);
+  const unchanged = await api.get('/api/v1/users/me').set(auth(buyer)).expect(200);
+  assert.equal(unchanged.body.avatar.id, uploaded.body.id);
+  const cleared = await remove().set(auth(buyer)).expect(200);
+  assert.equal(cleared.body.id, buyerId);
+  assert.equal(cleared.body.avatar, null);
+  const reloaded = await api.get('/api/v1/users/me').set(auth(buyer)).expect(200);
+  assert.equal(reloaded.body.avatar, null);
+  await api.get(new URL(uploaded.body.url).pathname).expect(200);
 });
 test('Blob uploads keep one immutable URL and remove only a failed database write', async (t) => {
   const storage = app.get(MediaService);
@@ -651,7 +719,26 @@ test('OpenAPI documents canonical responses, decimal money and public authentica
     '#/components/schemas/ProductPage',
   );
   assert.equal(document.components.schemas.StoreProduct.properties.price.type, 'string');
+  for (const schema of ['StoreCategory', 'CategoryDto', 'UpdateCategoryDto']) {
+    assert.equal(document.components.schemas[schema].properties.titleFa.nullable, true);
+    assert.equal(document.components.schemas[schema].properties.titleFa.type, 'string');
+  }
   assert.deepEqual(document.paths['/api/v1/auth/login'].post.security, []);
+  for (const [path, method, schema] of [
+    ['overview', 'get', 'AdminOverview'],
+    ['inventory', 'get', 'MovementPage'],
+    ['users/search', 'post', 'UserPage'],
+    ['reviews/search', 'post', 'ReviewPage'],
+    ['orders/search', 'post', 'OrderPage'],
+    ['articles', 'get', 'ArticlePage'],
+  ]) {
+    const operation = document.paths['/api/v1/admin/' + path][method];
+    assert.equal(
+      operation.responses['200'].content['application/json'].schema.$ref,
+      '#/components/schemas/' + schema,
+    );
+    assert.ok(operation.security.length);
+  }
   assert.ok(document.components.schemas.StoreCart.properties.cartItems);
   assert.equal(document.components.schemas.StoreCart.properties.cardItems, undefined);
   const visit = (value: unknown): void => {
@@ -727,6 +814,317 @@ test('Fastify serves Swagger assets and denies hidden files and traversal outsid
     await unlink(join(dirname(testMediaDir), name));
   }
 });
+
+test('administrator searches reject guests, customers and malformed filters', async () => {
+  const api = request(app.getHttpServer());
+  const get = (path: string) => api.get('/api/v1/admin/' + path);
+  for (const resource of [
+    'overview',
+    'inventory',
+    'categories',
+    'articles',
+    'brands',
+    'features',
+    'faqs',
+    'orders',
+    'reviews',
+    'products/' + productId,
+  ]) {
+    await get(resource).expect(401);
+    await get(resource).set(auth(buyer)).expect(403);
+  }
+  for (const resource of ['users', 'orders', 'reviews']) {
+    const search = () => api.post('/api/v1/admin/' + resource + '/search');
+    await search().send({}).expect(401);
+    await search().set(auth(buyer)).send({}).expect(403);
+    for (const body of [
+      { search: null },
+      { from: '2024-02-31' },
+      { sort: 'bad' },
+      { unknown: true },
+    ])
+      await search().set(auth(admin)).send(body).expect(400);
+  }
+  for (const path of [
+    'overview?from=2024-02-02&to=2024-01-01',
+    'overview?from=2024-02-31',
+    'articles?limit=101',
+    'users?role=OWNER',
+    'users?active=1',
+    'reviews?rating=6',
+    'reviews?productId=2147483648',
+    'inventory?type=OTHER',
+    'inventory?variantId=0',
+    'orders?minTotal=10&maxTotal=9.99',
+    'orders?paymentStatus=PAID',
+    'orders?minTotal=1.001',
+    'products?saleEnabled=maybe',
+    'products?archived=yes',
+    'products?inStock=no',
+  ])
+    await get(path).set(auth(admin)).expect(400);
+  await api.get('/api/v1/products?archived=true').expect(400);
+  await api.get('/api/v1/orders?search=1').set(auth(buyer)).expect(400);
+});
+
+test('user filters, account reactivation and role changes respect session revocation', async () => {
+  const api = request(app.getHttpServer());
+  const email = run + '-panel@example.test';
+  const registration = await api
+    .post('/api/v1/auth/register')
+    .send({ username: 'panel_' + run, email, password, fullName: 'Panel customer' })
+    .expect(201);
+  const id = registration.body.user.id;
+  const path = '/api/v1/admin/users/' + id;
+  const login = () => api.post('/api/v1/auth/login').send({ email, password });
+  const update = () => api.patch(path).set(auth(admin));
+  const search = (query: object) =>
+    api.post('/api/v1/admin/users/search').set(auth(admin)).send(query).expect(200);
+  const { body: self } = await api.get('/api/v1/users/me').set(auth(admin)).expect(200);
+  assert.equal((await search({ search: self.id, excludeSelf: 'true' })).body.meta.total, 0);
+  const result = await search({
+    search: run,
+    role: 'CUSTOMER',
+    active: 'true',
+    sort: 'name-asc',
+    limit: 1,
+    page: 2,
+  });
+  assert.equal(result.body.data.length, 1);
+  assert.ok(result.body.meta.total > 1);
+  await api.patch(path).set(auth(buyer)).send({ role: 'ADMIN' }).expect(403);
+  await update().send({ active: null }).expect(400);
+  await update().send({ role: 'OWNER' }).expect(400);
+  await update().send({ active: false }).expect(200);
+  await login().expect(401);
+  assert.equal((await search({ search: id, active: 'true' })).body.meta.total, 0);
+  for (const term of [id, email, 'panel_' + run, 'Panel customer']) {
+    const matches = await search({ search: term, active: 'false', role: 'CUSTOMER' });
+    assert.equal(matches.body.data[0].id, id);
+    assert.equal('passwordHash' in matches.body.data[0], false);
+  }
+  await update().send({ active: true }).expect(200);
+  await api.get('/api/v1/users/me').set(auth(registration.body.accessToken)).expect(401);
+  const active = await login().expect(200);
+  await update().send({ role: 'ADMIN' }).expect(200);
+  await api.get('/api/v1/admin/users').set(auth(active.body.accessToken)).expect(401);
+  const promoted = await login().expect(200);
+  const denied = await api
+    .patch(path)
+    .set(auth(promoted.body.accessToken))
+    .send({ active: false })
+    .expect(409);
+  assert.equal(denied.body.code, 'SELF_MANAGEMENT');
+  await update().send({ role: 'CUSTOMER' }).expect(200);
+  await api.get('/api/v1/admin/users').set(auth(promoted.body.accessToken)).expect(401);
+});
+
+test('concurrent administrators cannot demote each other after losing access', async () => {
+  const api = request(app.getHttpServer());
+  const create = async (label: string) => {
+    const res = await api
+      .post('/api/v1/auth/register')
+      .send({
+        email: run + label + '@example.test',
+        password,
+        username: run + label,
+        fullName: label,
+      })
+      .expect(201);
+    const id = res.body.user.id;
+    await db.user.update({ where: { id }, data: { role: 'ADMIN' } });
+    return { id, headers: auth(res.body.accessToken) };
+  };
+  const a = await create('first');
+  const b = await create('second');
+  const demote = (id: string) => api.patch('/api/v1/admin/users/' + id).send({ role: 'CUSTOMER' });
+  const results = await Promise.all([demote(a.id).set(b.headers), demote(b.id).set(a.headers)]);
+  const statuses = results.map((r) => r.status).sort();
+  assert.equal(statuses[0], 200);
+  assert.ok([401, 403].includes(statuses[1]));
+  const remaining = await db.user.findMany({ where: { id: { in: [a.id, b.id] }, role: 'ADMIN' } });
+  assert.equal(remaining.length, 1);
+  await demote(remaining[0].id).set(auth(admin)).expect(200);
+});
+
+test('admin catalog, review, movement and content queries filter before pagination', async () => {
+  const api = request(app.getHttpServer());
+  const get = (path: string) => api.get('/api/v1/admin/' + path).set(auth(admin));
+  const category = await db.category.create({ data: { title: run, slug: run } });
+  const base = {
+    categoryId: category.id,
+    price: '10.00',
+    discount: 10,
+    isPreSale: true,
+    title: run,
+  };
+  const product = await db.product.create({
+    data: { ...base, variants: { create: { signature: '{}', stock: 1 } } },
+  });
+  await db.product.create({ data: { ...base, saleEnabled: false } });
+  const query = {
+    category: run,
+    search: run,
+    minPrice: '9.00',
+    maxPrice: '9.00',
+    preSale: 'true',
+    discounted: 'true',
+    sort: 'cheapest',
+    limit: 1,
+  };
+  const selected = await get('products')
+    .query({ ...query, available: 'true', saleEnabled: 'true' })
+    .expect(200);
+  assert.equal(selected.body.meta.total, 1);
+  assert.equal(selected.body.data[0].id, product.id);
+  const path = 'products/' + product.id;
+  await api
+    .delete('/api/v1/admin/' + path)
+    .set(auth(admin))
+    .expect(200);
+  await api.get('/api/v1/' + path).expect(404);
+  assert.ok((await get(path).expect(200)).body.archivedAt);
+  const filtered = await get('products')
+    .query({ ...query, archived: 'true', available: 'true' })
+    .expect(200);
+  assert.equal(filtered.body.meta.total, 0);
+  const archived = await get('products')
+    .query({ ...query, archived: 'true', available: 'false', search: product.id })
+    .expect(200);
+  assert.equal(archived.body.meta.total, 1);
+  const restored = await api
+    .post('/api/v1/admin/' + path + '/restore')
+    .set(auth(admin))
+    .expect(200);
+  assert.equal(restored.body.archivedAt, null);
+  assert.equal(restored.body.saleEnabled, false);
+  const stockOnly = await get('products')
+    .query({ ...query, available: 'false', inStock: 'true', saleEnabled: 'false' })
+    .expect(200);
+  assert.equal(stockOnly.body.meta.total, 1);
+  assert.equal(stockOnly.body.data[0].id, product.id);
+  const movements = await get('inventory')
+    .query({ variantId, type: 'ADJUSTMENT', search: 'Test initial stock', sort: 'delta-desc' })
+    .expect(200);
+  assert.equal(movements.body.meta.total, 1);
+  assert.equal(movements.body.data[0].productId, productId);
+  assert.equal(movements.body.data[0].options.color, 'red');
+  for (const rating of [2, 3, 4]) {
+    await db.review.create({ data: { userId: buyerId, productId, content: run, rating } });
+  }
+  const reviews = await api
+    .post('/api/v1/admin/reviews/search')
+    .set(auth(admin))
+    .send({ productId, search: run, approved: 'false', sort: 'rating-desc', limit: 1, page: 2 })
+    .expect(200);
+  assert.equal(reviews.body.meta.total, 3);
+  assert.equal(reviews.body.data[0].rating, 3);
+  const author = await api
+    .post('/api/v1/admin/reviews/search')
+    .set(auth(admin))
+    .send({ productId, search: 'buyer-' + run, approved: 'false', rating: '4' })
+    .expect(200);
+  assert.equal(author.body.meta.total, 1);
+  const categoryPage = await get('categories')
+    .query({ search: run, sort: 'title-asc' })
+    .expect(200);
+  assert.ok(categoryPage.body.data.some((row: { id: number }) => row.id === category.id));
+  for (const resource of ['articles', 'faqs', 'features', 'brands']) {
+    for (const suffix of ['b', 'a']) {
+      const field =
+        resource === 'articles'
+          ? { content: '<p>Hello</p>' }
+          : resource === 'brands'
+            ? {}
+            : { description: 'Hello' };
+      await api
+        .post('/api/v1/admin/' + resource)
+        .set(auth(admin))
+        .send({ title: run + suffix, ...field })
+        .expect(201);
+    }
+    const result = await get(resource)
+      .query({ search: run, sort: 'title-asc', limit: 1, page: 2 })
+      .expect(200);
+    assert.equal(result.body.meta.total, 2);
+    assert.equal(result.body.data[0].title, run + 'b');
+  }
+});
+
+test('overview and order filters count the full UTC date range and omit cancelled value', async () => {
+  const api = request(app.getHttpServer());
+  const last = await db.order.findFirstOrThrow({ orderBy: { createdAt: 'desc' } });
+  const date = new Date(last.createdAt.getTime() + 86400000).toISOString().slice(0, 10);
+  const days = { from: date, to: date };
+  const create = (quantity: number, status: 'PLACED' | 'CANCELLED', hour: string) =>
+    db.order.create({
+      data: {
+        userId: buyerId,
+        status,
+        createdAt: new Date(date + 'T' + hour + 'Z'),
+        total: quantity + '.00',
+        items: {
+          create: {
+            productId,
+            title: run + quantity,
+            quantity,
+            unitPrice: '1.00',
+            netUnitPrice: '1.00',
+            discount: 0,
+          },
+        },
+      },
+    });
+  const first = await create(2, 'PLACED', '00:00:00.000');
+  await create(3, 'PLACED', '23:59:59.999');
+  await create(9, 'CANCELLED', '08:00:00.000');
+  const list = await api
+    .post('/api/v1/admin/orders/search')
+    .set(auth(admin))
+    .send({
+      ...days,
+      search: buyerId,
+      status: 'PLACED',
+      paymentStatus: 'NOT_COLLECTED',
+      minTotal: '2',
+      maxTotal: '3.00',
+      sort: 'total-desc',
+      limit: 1,
+      page: 2,
+    })
+    .expect(200);
+  assert.equal(list.body.meta.total, 2);
+  assert.equal(list.body.data[0].id, first.id);
+  assert.equal(list.body.data[0].items[0].title, run + '2');
+  const lookup = await api
+    .get('/api/v1/admin/orders')
+    .set(auth(admin))
+    .query({ search: first.id })
+    .expect(200);
+  assert.equal(lookup.body.meta.total, 1);
+  const { body } = await api.get('/api/v1/admin/overview').set(auth(admin)).query(days).expect(200);
+  assert.deepEqual(body.orders, {
+    PLACED: 2,
+    CANCELLED: 1,
+    DELIVERED: 0,
+    PROCESSING: 0,
+    SHIPPED: 0,
+  });
+  assert.equal(body.currency, 'USD');
+  assert.equal(body.orderValue, '5.00');
+  assert.equal(body.topProducts.length, 1);
+  assert.equal(body.topProducts[0].productId, productId);
+  assert.equal(body.topProducts[0].quantity, 5);
+  assert.equal(body.pendingReviews, await db.review.count({ where: { approved: false } }));
+  assert.equal(body.products, await db.product.count({ where: { archivedAt: null } }));
+  const empty = await api
+    .get('/api/v1/admin/products')
+    .set(auth(admin))
+    .query({ inStock: 'false', archived: 'false', limit: 1 })
+    .expect(200);
+  assert.equal(body.outOfStock, empty.body.meta.total);
+});
+
 test('Fastify auth rate limiting returns the canonical error without blocking other API routes', async () => {
   let response;
   for (let i = 0; i < 41; i++) {

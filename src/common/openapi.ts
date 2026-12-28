@@ -3,6 +3,7 @@ import type { OpenAPIObject, ReferenceObject, SchemaObject } from '@nestjs/swagg
 type Schema = SchemaObject | ReferenceObject;
 const ref = (name: string): ReferenceObject => ({ $ref: `#/components/schemas/${name}` });
 const str: SchemaObject = { type: 'string' };
+const dateTime: SchemaObject = { type: 'string', format: 'date-time' };
 const integer: SchemaObject = { type: 'integer' };
 const money: SchemaObject = {
   type: 'string',
@@ -47,6 +48,7 @@ export function documentResponses(document: OpenAPIObject): void {
     StoreUser: object(
       {
         id: { type: 'string', format: 'uuid' },
+        createdAt: dateTime,
         email: str,
         username: str,
         fullName: str,
@@ -75,6 +77,8 @@ export function documentResponses(document: OpenAPIObject): void {
       {
         id: integer,
         title: str,
+        createdAt: dateTime,
+        archivedAt: { ...dateTime, nullable: true },
         description: str,
         price: money,
         currency: { type: 'string', enum: ['USD'] },
@@ -95,8 +99,10 @@ export function documentResponses(document: OpenAPIObject): void {
       ['id', 'title', 'price', 'currency', 'variants', 'options', 'isAvailable'],
     ),
     StoreCategory: object({
+      createdAt: dateTime,
       id: integer,
       title: str,
+      titleFa: { ...str, nullable: true, maxLength: 200 },
       slug: str,
       image: { ...image, nullable: true },
     }),
@@ -141,6 +147,7 @@ export function documentResponses(document: OpenAPIObject): void {
     StoreOrder: object(
       {
         id: integer,
+        createdAt: dateTime,
         userId: { type: 'string', format: 'uuid', nullable: true },
         status: {
           type: 'string',
@@ -156,6 +163,7 @@ export function documentResponses(document: OpenAPIObject): void {
       ['id', 'status', 'currency', 'total', 'paymentStatus', 'items'],
     ),
     StoreReview: object({
+      createdAt: dateTime,
       id: integer,
       productId: integer,
       content: str,
@@ -164,20 +172,85 @@ export function documentResponses(document: OpenAPIObject): void {
       user: object({ id: str, fullName: str, avatarUrl: { type: 'string', nullable: true } }),
     }),
     StoreArticle: object({
+      createdAt: dateTime,
       id: integer,
       title: str,
       content: str,
       image: { ...image, nullable: true },
     }),
-    StoreFaq: object({ id: integer, title: str, description: str }),
-    StoreBrand: object({ id: integer, title: str, image: { ...image, nullable: true } }),
+    StoreFaq: object({ createdAt: dateTime, id: integer, title: str, description: str }),
+    StoreBrand: object({
+      createdAt: dateTime,
+      id: integer,
+      title: str,
+      image: { ...image, nullable: true },
+    }),
     StoreFeature: object({
+      createdAt: dateTime,
       id: integer,
       title: str,
       description: str,
       shadowColor: { type: 'string', nullable: true },
       image: { ...image, nullable: true },
     }),
+    StoreMovement: object(
+      {
+        id: integer,
+        createdAt: dateTime,
+        variantId: integer,
+        actorId: { type: 'string', format: 'uuid', nullable: true },
+        orderId: { ...integer, nullable: true },
+        type: { type: 'string', enum: ['ADJUSTMENT', 'SALE', 'CANCELLATION'] },
+        delta: integer,
+        reason: str,
+        productId: integer,
+        productTitle: str,
+        options,
+      },
+      ['id', 'createdAt', 'variantId', 'type', 'delta', 'reason'],
+    ),
+    InventoryUpdate: object({ id: integer, stock: integer }, ['id', 'stock']),
+    AdminOverview: object(
+      {
+        activeCustomers: integer,
+        products: integer,
+        outOfStock: integer,
+        pendingReviews: integer,
+        orders: object(
+          {
+            PLACED: integer,
+            PROCESSING: integer,
+            SHIPPED: integer,
+            DELIVERED: integer,
+            CANCELLED: integer,
+          },
+          ['PLACED', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'CANCELLED'],
+        ),
+        orderValue: {
+          ...money,
+          description:
+            'Total value of non-cancelled orders in this UTC date range. No payment is collected.',
+        },
+        currency: { type: 'string', enum: ['USD'] },
+        topProducts: array(
+          object({ productId: integer, title: str, quantity: integer }, [
+            'productId',
+            'title',
+            'quantity',
+          ]),
+        ),
+      },
+      [
+        'activeCustomers',
+        'products',
+        'outOfStock',
+        'pendingReviews',
+        'orders',
+        'orderValue',
+        'currency',
+        'topProducts',
+      ],
+    ),
     MediaUpload: object(
       { ...image.properties, mimeType: { type: 'string', enum: ['image/webp'] }, size: integer },
       ['id', 'url', 'mimeType', 'size'],
@@ -185,6 +258,7 @@ export function documentResponses(document: OpenAPIObject): void {
   });
   for (const name of [
     'Product',
+    'Movement',
     'User',
     'Order',
     'Review',
@@ -205,7 +279,18 @@ export function documentResponses(document: OpenAPIObject): void {
         name = 'AuthTokens';
         operation.security = [];
       } else if (route.startsWith('/auth/')) name = 'Success';
-      else if (route === '/users/me' || /^\/admin\/users\//.test(route)) name = 'StoreUser';
+      else if (route === '/admin/overview') name = 'AdminOverview';
+      else if (route === '/admin/users/search') name = 'UserPage';
+      else if (route === '/admin/orders/search') name = 'OrderPage';
+      else if (route === '/admin/reviews/search') name = 'ReviewPage';
+      else if (route.endsWith('/inventory'))
+        name = method === 'get' ? 'MovementPage' : 'InventoryUpdate';
+      else if (
+        route === '/users/me' ||
+        route === '/users/me/avatar' ||
+        /^\/admin\/users\//.test(route)
+      )
+        name = 'StoreUser';
       else if (route === '/admin/users') name = 'UserPage';
       else if (route.startsWith('/cart')) {
         name = 'StoreCart';

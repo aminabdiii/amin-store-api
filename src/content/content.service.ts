@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import sanitize from 'sanitize-html';
 import { Database } from '../common/database.service';
-import { fail, PageQuery, pageResult, skip } from '../common/http';
+import { dateRange, titleSearch, titleSort, TitleQuery } from '../common/admin-list';
+import { fail, pageResult, skip } from '../common/http';
 import { mediaUrl } from '../common/presenters';
 import { configuration } from '../common/config';
 import {
@@ -35,13 +36,19 @@ export class ContentService {
       },
     });
   }
-  async list(kind: Kind, q: PageQuery) {
-    const args = { skip: skip(q), take: q.limit, orderBy: { id: 'desc' as const } };
+  async list(kind: Kind, q: TitleQuery) {
+    const where = { createdAt: dateRange(q), ...titleSearch(q.search) };
+    const args = {
+      where,
+      skip: skip(q),
+      take: q.limit,
+      orderBy: [...(q.sort ? [titleSort(q.sort)] : []), { id: 'desc' as const }],
+    };
     switch (kind) {
       case 'articles': {
         const [data, total] = await this.db.$transaction([
           this.db.article.findMany({ ...args, include: { image: true } }),
-          this.db.article.count(),
+          this.db.article.count({ where }),
         ]);
         return pageResult(
           data.map((x) => ({
@@ -55,14 +62,14 @@ export class ContentService {
       case 'faqs': {
         const [data, total] = await this.db.$transaction([
           this.db.faq.findMany(args),
-          this.db.faq.count(),
+          this.db.faq.count({ where }),
         ]);
         return pageResult(data, total, q);
       }
       case 'brands': {
         const [data, total] = await this.db.$transaction([
           this.db.brand.findMany({ ...args, include: { image: true } }),
-          this.db.brand.count(),
+          this.db.brand.count({ where }),
         ]);
         return pageResult(
           data.map((x) => ({
@@ -76,7 +83,7 @@ export class ContentService {
       case 'features': {
         const [data, total] = await this.db.$transaction([
           this.db.feature.findMany({ ...args, include: { image: true } }),
-          this.db.feature.count(),
+          this.db.feature.count({ where }),
         ]);
         return pageResult(
           data.map((x) => ({

@@ -2,7 +2,7 @@ import { EntityIdPipe } from '../common/http';
 import { Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { Public } from '../auth/auth.guard';
-import { PageQuery } from '../common/http';
+import { TitleQuery } from '../common/admin-list';
 import { ProductQuery } from './catalog.dto';
 import { CatalogService } from './catalog.service';
 @ApiTags('Catalog')
@@ -27,7 +27,7 @@ export class CatalogController {
     return this.service.view(id);
   }
   @Get('categories')
-  categories(@Query() q: PageQuery) {
+  categories(@Query() q: TitleQuery) {
     return this.service.categories(q);
   }
 }
