@@ -27,3 +27,5 @@ export function combinations(options: OptionInput[]): Record<string, string>[] {
   }
   return result;
 }
+
+export const stockedVariant = { stock: { gt: 0 } };

@@ -1,9 +1,8 @@
 import { EntityIdPipe } from '../common/http';
-import { Body, Controller, Delete, Get, Param, Patch, Query } from '@nestjs/common';
+import { Body, Controller, HttpCode, Post, Delete, Get, Param, Patch, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { PageQuery } from '../common/http';
 import { Admin } from '../auth/auth.guard';
-import { ModerateDto } from './reviews.dto';
+import { ModerateDto, ReviewQuery } from './reviews.dto';
 import { ReviewsService } from './reviews.service';
 @ApiTags('Administration · Reviews')
 @ApiBearerAuth()
@@ -12,7 +11,12 @@ import { ReviewsService } from './reviews.service';
 export class AdminReviewsController {
   constructor(private readonly service: ReviewsService) {}
   @Get()
-  list(@Query() q: PageQuery) {
+  list(@Query() q: ReviewQuery) {
+    return this.service.list(q);
+  }
+  @Post('search')
+  @HttpCode(200)
+  search(@Body() q: ReviewQuery) {
     return this.service.list(q);
   }
   @Patch(':id')

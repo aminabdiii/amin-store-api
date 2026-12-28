@@ -1,13 +1,15 @@
 import { EntityIdPipe } from '../common/http';
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Admin, CurrentUser, Principal } from '../auth/auth.guard';
+import { TitleQuery } from '../common/admin-list';
 import { PageQuery } from '../common/http';
 import {
   CategoryDto,
   CreateProductDto,
   InventoryDto,
-  ProductQuery,
+  AdminProductQuery,
+  InventoryQuery,
   UpdateCategoryDto,
   UpdateProductDto,
 } from './catalog.dto';
@@ -19,8 +21,17 @@ import { CatalogService } from './catalog.service';
 export class AdminCatalogController {
   constructor(private readonly service: CatalogService) {}
   @Get('products')
-  list(@Query() q: ProductQuery) {
+  list(@Query() q: AdminProductQuery) {
     return this.service.list(q, true);
+  }
+  @Get('products/:id')
+  detail(@Param('id', EntityIdPipe) id: number) {
+    return this.service.detail(id, true);
+  }
+  @Post('products/:id/restore')
+  @HttpCode(200)
+  restore(@Param('id', EntityIdPipe) id: number) {
+    return this.service.restore(id);
   }
   @Post('products')
   create(@Body() dto: CreateProductDto) {
@@ -34,6 +45,10 @@ export class AdminCatalogController {
   archive(@Param('id', EntityIdPipe) id: number) {
     return this.service.archive(id);
   }
+  @Get('categories')
+  categories(@Query() q: TitleQuery) {
+    return this.service.categories(q);
+  }
   @Post('categories')
   category(@Body() dto: CategoryDto) {
     return this.service.createCategory(dto);
@@ -45,6 +60,10 @@ export class AdminCatalogController {
   @Delete('categories/:id')
   deleteCategory(@Param('id', EntityIdPipe) id: number) {
     return this.service.deleteCategory(id);
+  }
+  @Get('inventory')
+  inventoryHistory(@Query() q: InventoryQuery) {
+    return this.service.inventoryHistory(q);
   }
   @Post('variants/:id/inventory')
   inventory(

@@ -1,21 +1,39 @@
 import { Injectable } from '@nestjs/common';
 import { Database } from '../common/database.service';
-import { fail, PageQuery, pageResult, skip } from '../common/http';
+import { Prisma } from '@prisma/client';
+import { contains, dateRange, dateSort, numericId } from '../common/admin-list';
+import { fail, pageResult, skip } from '../common/http';
 import { mediaUrl } from '../common/presenters';
-import { ReviewDto } from './reviews.dto';
+import { ReviewDto, ReviewQuery } from './reviews.dto';
 @Injectable()
 export class ReviewsService {
   constructor(private readonly db: Database) {}
-  async list(q: PageQuery, productId?: number) {
-    const where =
-      productId !== undefined ? { productId, approved: true, product: { archivedAt: null } } : {};
+  async list(q: ReviewQuery, productId?: number) {
+    const where: Prisma.ReviewWhereInput =
+      productId !== undefined
+        ? { productId, approved: true, product: { archivedAt: null } }
+        : {
+            createdAt: dateRange(q),
+            productId: q.productId,
+            rating: q.rating,
+            approved: q.approved === undefined ? undefined : q.approved === 'true',
+          };
+    if (q.search) {
+      const match = contains(q.search);
+      const id = numericId(q.search);
+      where.OR = [{ content: match }, { user: { fullName: match } }, { user: { username: match } }];
+      if (id !== undefined) where.OR.push({ productId: id });
+    }
+    const sort: Prisma.ReviewOrderByWithRelationInput = q.sort?.startsWith('rating-')
+      ? { rating: q.sort === 'rating-asc' ? 'asc' : 'desc' }
+      : dateSort(q.sort);
     const [rows, total] = await this.db.$transaction([
       this.db.review.findMany({
         where,
         include: {
           user: { select: { id: true, fullName: true, avatar: { select: { filename: true } } } },
         },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        orderBy: [sort, { id: 'desc' }],
         skip: skip(q),
         take: q.limit,
       }),

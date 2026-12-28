@@ -2,21 +2,30 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import sanitize from 'sanitize-html';
 import { Database } from '../common/database.service';
+import {
+  contains,
+  dateRange,
+  dateSort,
+  titleSearch,
+  titleSort,
+  TitleQuery,
+} from '../common/admin-list';
 import { fail, PageQuery, pageResult, skip } from '../common/http';
 import { mediaUrl, presentProduct, productInclude } from '../common/presenters';
-import { combinations, OptionInput, signature } from '../common/variants';
+import { combinations, OptionInput, signature, stockedVariant } from '../common/variants';
 import {
   CategoryDto,
   CreateProductDto,
   InventoryDto,
-  ProductQuery,
+  AdminProductQuery,
+  InventoryQuery,
   UpdateCategoryDto,
   UpdateProductDto,
 } from './catalog.dto';
 @Injectable()
 export class CatalogService {
   constructor(private readonly db: Database) {}
-  async list(q: ProductQuery, admin = false) {
+  async list(q: AdminProductQuery, admin = false) {
     const minPrice = q.minPrice === undefined ? undefined : new Prisma.Decimal(q.minPrice);
     const maxPrice = q.maxPrice === undefined ? undefined : new Prisma.Decimal(q.maxPrice);
     if (minPrice && maxPrice && minPrice.gt(maxPrice))
@@ -25,25 +34,32 @@ export class CatalogService {
     const where: Prisma.ProductWhereInput = {
       ...(admin ? {} : { archivedAt: null }),
       ...(q.category ? { category: { slug: q.category } } : {}),
-      ...(q.search ? { title: { contains: q.search, mode: 'insensitive' } } : {}),
+      ...(admin
+        ? titleSearch(q.search)
+        : q.search
+          ? { title: { contains: q.search, mode: 'insensitive' } }
+          : {}),
       ...(q.preSale ? { isPreSale: q.preSale === 'true' } : {}),
       ...(q.discounted ? { discount: q.discounted === 'true' ? { gt: 0 } : 0 } : {}),
       ...(minPrice !== undefined || maxPrice !== undefined
         ? { payablePrice: { gte: minPrice, lte: maxPrice } }
         : {}),
     };
+    if (admin && q.archived !== undefined)
+      where.archivedAt = q.archived === 'true' ? { not: null } : null;
+    if (admin && q.saleEnabled !== undefined) where.saleEnabled = q.saleEnabled === 'true';
+    if (admin && q.inStock !== undefined)
+      where.variants = q.inStock === 'true' ? { some: stockedVariant } : { none: stockedVariant };
     if (q.available === 'true')
-      Object.assign(where, {
-        saleEnabled: true,
-        archivedAt: null,
-        variants: { some: { stock: { gt: 0 } } },
-      });
+      where.AND = { saleEnabled: true, archivedAt: null, variants: { some: stockedVariant } };
     if (q.available === 'false')
-      where.OR = [
-        { saleEnabled: false },
-        { archivedAt: { not: null } },
-        { variants: { none: { stock: { gt: 0 } } } },
-      ];
+      where.AND = {
+        OR: [
+          { saleEnabled: false },
+          { archivedAt: { not: null } },
+          { variants: { none: stockedVariant } },
+        ],
+      };
     const sort: Record<string, Prisma.ProductOrderByWithRelationInput> = {
       default: { id: 'desc' },
       newest: { createdAt: 'desc' },
@@ -65,9 +81,9 @@ export class CatalogService {
     ]);
     return pageResult(products.map(presentProduct), total, q);
   }
-  async detail(id: number) {
+  async detail(id: number, admin = false) {
     const product = await this.db.product.findFirst({
-      where: { id, archivedAt: null },
+      where: { id, ...(admin ? {} : { archivedAt: null }) },
       include: productInclude,
     });
     if (!product) fail(404, 'NOT_FOUND', 'Product not found');
@@ -191,15 +207,26 @@ export class CatalogService {
     });
     return { success: true };
   }
-  async categories(q: PageQuery) {
+  async restore(id: number) {
+    const product = await this.db.product.update({
+      where: { id, archivedAt: { not: null } },
+      data: { archivedAt: null, saleEnabled: false },
+      include: productInclude,
+    });
+    return presentProduct(product);
+  }
+  async categories(q: TitleQuery) {
+    const where: Prisma.CategoryWhereInput = { createdAt: dateRange(q), ...titleSearch(q.search) };
+    if (q.search) where.OR?.push({ titleFa: contains(q.search) });
     const [rows, total] = await this.db.$transaction([
       this.db.category.findMany({
         include: { image: true },
         skip: skip(q),
         take: q.limit,
-        orderBy: { id: 'asc' },
+        where,
+        orderBy: [...(q.sort ? [titleSort(q.sort)] : []), { id: 'asc' }],
       }),
-      this.db.category.count(),
+      this.db.category.count({ where }),
     ]);
     return pageResult(
       rows.map(({ image, ...r }) => ({
@@ -242,6 +269,47 @@ export class CatalogService {
         select: { id: true, stock: true },
       });
     });
+  }
+  async inventoryHistory(q: InventoryQuery) {
+    const where: Prisma.InventoryMovementWhereInput = {
+      createdAt: dateRange(q),
+      variantId: q.variantId,
+      type: q.type,
+    };
+    if (q.search)
+      where.OR = [{ reason: contains(q.search) }, { variant: { product: titleSearch(q.search) } }];
+    const sort: Prisma.InventoryMovementOrderByWithRelationInput = q.sort?.startsWith('delta-')
+      ? { delta: q.sort === 'delta-asc' ? 'asc' : 'desc' }
+      : dateSort(q.sort);
+    const [data, total] = await this.db.$transaction([
+      this.db.inventoryMovement.findMany({
+        where,
+        include: {
+          variant: {
+            select: {
+              product: { select: { id: true, title: true } },
+              ...productInclude.variants.include,
+            },
+          },
+        },
+        orderBy: [sort, { id: 'desc' }],
+        skip: skip(q),
+        take: q.limit,
+      }),
+      this.db.inventoryMovement.count({ where }),
+    ]);
+    return pageResult(
+      data.map(({ variant, ...movement }) => ({
+        ...movement,
+        productId: variant.product.id,
+        productTitle: variant.product.title,
+        options: Object.fromEntries(
+          variant.values.map(({ value }) => [value.group.name, value.value]),
+        ),
+      })),
+      total,
+      q,
+    );
   }
   async movements(id: number, q: PageQuery) {
     const [data, total] = await this.db.$transaction([

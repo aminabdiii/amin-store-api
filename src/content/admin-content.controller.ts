@@ -1,6 +1,7 @@
 import { EntityIdPipe } from '../common/http';
-import { Body, Controller, Delete, Param, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { TitleQuery } from '../common/admin-list';
 import { Admin } from '../auth/auth.guard';
 import {
   ArticleDto,
@@ -19,6 +20,10 @@ import { ContentService } from './content.service';
 @Controller('admin')
 export class AdminContentController {
   constructor(private readonly service: ContentService) {}
+  @Get('articles')
+  articles(@Query() q: TitleQuery) {
+    return this.service.list('articles', q);
+  }
   @Post('articles')
   createArticle(@Body() dto: ArticleDto) {
     return this.service.createArticle(dto);
@@ -30,6 +35,10 @@ export class AdminContentController {
   @Delete('articles/:id')
   deleteArticle(@Param('id', EntityIdPipe) id: number) {
     return this.service.remove('articles', id);
+  }
+  @Get('faqs')
+  faqs(@Query() q: TitleQuery) {
+    return this.service.list('faqs', q);
   }
   @Post('faqs')
   createFaq(@Body() dto: FaqDto) {
@@ -43,6 +52,10 @@ export class AdminContentController {
   deleteFaq(@Param('id', EntityIdPipe) id: number) {
     return this.service.remove('faqs', id);
   }
+  @Get('brands')
+  brands(@Query() q: TitleQuery) {
+    return this.service.list('brands', q);
+  }
   @Post('brands')
   createBrand(@Body() dto: BrandDto) {
     return this.service.createBrand(dto);
@@ -54,6 +67,10 @@ export class AdminContentController {
   @Delete('brands/:id')
   deleteBrand(@Param('id', EntityIdPipe) id: number) {
     return this.service.remove('brands', id);
+  }
+  @Get('features')
+  features(@Query() q: TitleQuery) {
+    return this.service.list('features', q);
   }
   @Post('features')
   createFeature(@Body() dto: FeatureDto) {

@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
+import { AdminOverviewController } from './admin-overview.controller';
+import { AdminOverviewService } from './admin-overview.service';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { AuthGuard } from './auth/auth.guard';
@@ -25,7 +27,7 @@ import { MediaModule } from './media/media.module';
     ContentModule,
     MediaModule,
   ],
-  controllers: [AppController],
-  providers: [AppService, { provide: APP_GUARD, useClass: AuthGuard }],
+  controllers: [AppController, AdminOverviewController],
+  providers: [AppService, AdminOverviewService, { provide: APP_GUARD, useClass: AuthGuard }],
 })
 export class AppModule {}

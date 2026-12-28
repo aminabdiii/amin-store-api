@@ -22,3 +22,5 @@ export function lineTotal(
     throw new RangeError('Invalid quantity');
   return netPrice(price, discount).mul(quantity);
 }
+
+export const moneyPattern = /^(0|[1-9]\d{0,17})(\.\d{1,2})?$/;

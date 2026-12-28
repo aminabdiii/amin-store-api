@@ -85,6 +85,7 @@ model Media {
 model Category {
   id        Int       @id @default(autoincrement())
   title     String    @db.VarChar(200)
+  titleFa   String?   @db.VarChar(200)
   slug      String    @unique @db.VarChar(200)
   imageId   String?   @db.Uuid
   image     Media?    @relation(fields: [imageId], references: [id], onDelete: SetNull)
