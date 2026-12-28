@@ -78,3 +78,11 @@ pnpm build
 API tests require a migrated dedicated database named with an `_test` suffix. Set `TEST_DATABASE_URL` in `.env`, create that database and run `prisma migrate deploy` with its URL before `pnpm test`. Tests never truncate the source database. Import integration additionally requires a fresh dedicated `IMPORT_TEST_DATABASE_URL`; see the import guide. Ordinary test runs skip that opt-in fixture import.
 
 Use `pnpm format` to apply Prettier. Logs contain request identifiers, route templates and timings; credentials, request bodies and tokens are not logged. All implementation and validation are local.
+
+## About the developer
+
+[Amin Abdi](https://aminabdi.vercel.app) · Software Engineer
+
+I built the checkout API with NestJS and PostgreSQL. Retrying an order with the same idempotency key returns the original order without deducting stock twice.
+
+[GitHub](https://github.com/aminabdiii) · [LinkedIn](https://www.linkedin.com/in/amin-abdi-340273349/) · [Telegram](https://t.me/AminAP9) · [Instagram](https://www.instagram.com/aminap27_/) · [Email](mailto:aminabdiii2006@gmail.com) · [Contact](https://aminabdi.vercel.app#contact)
